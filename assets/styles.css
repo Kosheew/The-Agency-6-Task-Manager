@@ -993,3 +993,28 @@ tr.is-epic td.ttl { font-weight: 700; color: var(--epic); }
 .chip.pstate.closed { color: #8fbf6a; border-color: #8fbf6a; }
 .gantt-bar.is-release { background: var(--accent); }
 @media (max-width: 600px) { .sr-head .sp-prog { flex-basis: 100%; } .sprint-row .kid-list li { flex-wrap: wrap; } }
+
+/* Спринти й релізи: дії, вибір задач, історія */
+.plan-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.view-head .plan-actions { margin-top: 8px; }
+.warn-line { margin: 0; color: var(--warn); font-size: 13px; }
+.hist-title { margin: 18px 0 10px; text-transform: uppercase; }
+.chip.pstate.planned { color: var(--muted); }
+.pick-list { display: grid; align-content: start; gap: 2px; margin: 0; padding: 8px 10px; border: 1px solid var(--line); border-radius: var(--radius); min-width: 0; }
+.pick-list.tall { max-height: 46vh; overflow: auto; }
+.pick-list legend { padding: 0 6px; color: var(--muted); font-size: 13px; }
+.pick-list label { display: flex; gap: 8px; align-items: baseline; padding: 4px 0; font-size: 14px; cursor: pointer; }
+.pick-list label[hidden] { display: none; }
+.pick-list label span { min-width: 0; }
+.pick-list em { font-style: normal; font-size: 12px; }
+input[type=date] { color-scheme: dark; }
+#pSearch { width: 100%; }
+.audit-card { margin-bottom: 16px; }
+.audit-epic { padding: 6px 0; border-top: 1px solid var(--line); }
+.audit-epic summary { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; cursor: pointer; }
+.audit-epic summary b { min-width: 160px; }
+.audit-epic .kid-list { margin-top: 8px; }
+.audit-epic small { display: block; font-size: 12px; }
+.chip.audit-done { color: #8fbf6a; border-color: #8fbf6a; }
+.chip.audit-partial { color: var(--warn); border-color: var(--warn); }
+.chip.audit-none { color: var(--muted); }
