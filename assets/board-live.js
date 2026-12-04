@@ -4,15 +4,15 @@
 // + локальні зміни цього браузера — і оновлює сторінку щоразу, коли дошка змінюється.
 //
 //  • смуга прогресу гри під шапкою (додається автоматично на всіх сторінках);
-//  • [data-task="AG-006"]           — чип задачі отримує колір статусу, ✓ і підказку;
-//  • [data-progress="epic:AUD"]     — блок прогресу за епіком (також phase:S, tasks:AG-001,AG-002);
+//  • [data-task="TA6-41"]           — чип задачі отримує колір статусу, ✓ і підказку;
+//  • [data-progress="epic:AUD"]     — блок прогресу за епіком (також phase:S, tasks:TA6-36,TA6-37);
 //    data-label="…" — підпис блоку.
 (() => {
   "use strict";
   const P = window.PROJECT;
   if (!P) return;
   const SYNC = window.BoardSync;
-  const STORE_KEY = "agency6-taskmanager-v1";
+  const STORE_KEY = "agency6-taskmanager-v1";   // старі ключі в ньому переводить sync.js
   const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   const statusName = Object.fromEntries(P.statuses.map((s) => [s.id, s.name]));
   const COLORS = { backlog: "#5a4930", todo: "#9fb6c9", progress: "#e6b84a", review: "#c7a46b", done: "#8fbf6a", cancelled: "#6b604f" };

@@ -21,7 +21,34 @@
   const LOG_LIMIT = 300;
   const EMAIL_RE = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
 
+  // ── Ключі задач ───────────────────────────────────────
+  // Задачі мають ключі TA6-<n>. База зберігає рядки під старими ключами (AG-…, BUG-…, UID-…),
+  // тому на вході ключі переводяться в нові, а при записі — назад. Мігрувати базу не треба.
+  const NEW_KEY = window.PROJECT?.aliases || {};
+  const OLD_KEY = Object.fromEntries(Object.entries(NEW_KEY).map(([o, n]) => [n, o]));
+  const toKey = (id) => NEW_KEY[id] || id;
+  const toDbKey = (id) => OLD_KEY[id] || id;
+  function rekeyTask(t) {
+    const out = { ...t };
+    if (out.id) out.id = toKey(out.id);
+    if (out.parent) out.parent = toKey(out.parent);
+    if (out.deps) out.deps = out.deps.map(toKey);
+    return out;
+  }
+  const rekeyStore = (st) => ({
+    overrides: Object.fromEntries(Object.entries(st.overrides || {}).map(([k, v]) => [toKey(k), rekeyTask(v)])),
+    custom: (st.custom || []).map(rekeyTask)
+  });
+  // Локальні зміни цього браузера й позначки «бачив призначення», зроблені під старими ключами
+  try {
+    const raw = localStorage.getItem("agency6-taskmanager-v1");
+    if (raw) localStorage.setItem("agency6-taskmanager-v1", JSON.stringify(rekeyStore(JSON.parse(raw))));
+    Object.keys(localStorage).filter((k) => k.startsWith("agency6-seen-assign-"))
+      .forEach((k) => localStorage.setItem(k, JSON.stringify(JSON.parse(localStorage.getItem(k) || "[]").map(toKey))));
+  } catch (e) { /* приватний режим або пошкоджені дані */ }
+
   const S = {
+    keys: { toKey, toDbKey, rekeyStore },
     state: { overrides: {}, custom: [], log: [] },
     status: "idle",        // idle | offline | readonly | ok | busy | err
     error: "",
@@ -60,7 +87,7 @@
   function loadCache() {
     try {
       const c = JSON.parse(localStorage.getItem(CACHE_KEY) || "null");
-      if (c?.state) S.state = { overrides: c.state.overrides || {}, custom: c.state.custom || [], log: c.state.log || [] };
+      if (c?.state) S.state = { ...rekeyStore(c.state), log: (c.state.log || []).map((e) => ({ ...e, id: toKey(e.id) })) };
     } catch (e) { /* пошкоджений кеш — ігноруємо */ }
   }
 
@@ -82,14 +109,15 @@
   // ── Рядки бази → стан дошки ───────────────────────────
   function applyRow(row) {
     if (!row || !row.id) return;
+    const id = toKey(row.id), data = rekeyTask({ ...row.data });
     if (row.is_custom) {
-      S.state.custom = S.state.custom.filter((t) => t.id !== row.id);
-      if (!row.deleted) S.state.custom.push({ ...row.data, id: row.id, _at: row.updated_at, _by: row.updated_by_name });
+      S.state.custom = S.state.custom.filter((t) => t.id !== id);
+      if (!row.deleted) S.state.custom.push({ ...data, id, _at: row.updated_at, _by: row.updated_by_name });
     } else {
-      S.state.overrides[row.id] = { ...row.data, _at: row.updated_at, _by: row.updated_by_name };
+      S.state.overrides[id] = { ...data, _at: row.updated_at, _by: row.updated_by_name };
     }
   }
-  const logEntry = (r) => ({ at: r.at, by: r.by_name || "Хтось", userId: r.by_user, id: r.task_id, title: r.title, action: r.action, from: r.from_status, to: r.to_status });
+  const logEntry = (r) => ({ at: r.at, by: r.by_name || "Хтось", userId: r.by_user, id: toKey(r.task_id), title: r.title, action: r.action, from: r.from_status, to: r.to_status });
 
   // ── Оптимістичне оновлення + надійний запис ───────────
   // Зміни застосовуються на екрані одразу, а в базу йдуть по черзі (порядок збережено).
@@ -117,7 +145,7 @@
 
   async function send(job) {
     const args = {
-      p_id: job.id, p_patch: job.patch, p_title: job.extra.title ?? null, p_base_status: job.extra.baseStatus ?? null,
+      p_id: toDbKey(job.id), p_patch: job.patch, p_title: job.extra.title ?? null, p_base_status: job.extra.baseStatus ?? null,
       p_is_custom: !!job.extra.isCustom, p_deleted: !!job.extra.deleted
     };
     let error = null;
@@ -188,7 +216,7 @@
     ch
       .on("postgres_changes", { event: "*", schema: "public", table: "board_tasks" }, (p) => {
         applyRow(p.new);
-        pending.filter((j) => j.id === p.new?.id).forEach((j) => applyLocal(j.id, j.patch, j.extra));
+        pending.filter((j) => j.id === toKey(p.new?.id)).forEach((j) => applyLocal(j.id, j.patch, j.extra));
         S.lastSync = Date.now();
         changed();
       })

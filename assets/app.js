@@ -15,6 +15,9 @@
   // Задача «закрита», якщо виконана або скасована: вона не блокує залежні задачі
   const isClosed = (s) => s === "done" || s === "cancelled";
   const activeTasks = () => allTasks().filter((t) => t.status !== "cancelled");
+  // В архіві: закрита задача із закритого спринту. Вона зникає з дошки й списку, але лишається в прогресі
+  const isArchived = (t) => !!t.archived && isClosed(t.status);
+  const ARCHIVE = "archive"; // значення фільтра спринтів, що показує архів
 
   // ── Сховище ──────────────────────────────────────────
   // overrides: { [id]: { status, notes, crit: [bool] , ...полів для власних задач } }
@@ -51,7 +54,7 @@
   let tasksCache = null;
   const invalidate = () => { tasksCache = null; };
   function allTasks() {
-    if (!tasksCache) tasksCache = buildTasks().map((t) => ({ ...t, type: normType(t.type) }));
+    if (!tasksCache) tasksCache = buildTasks().map((t) => ({ ...t, type: normType(t.type), oldKey: SYNC?.keys.toDbKey(t.id) !== t.id ? SYNC?.keys.toDbKey(t.id) : "" }));
     return tasksCache;
   }
   function buildTasks() {
@@ -69,6 +72,8 @@
   const childrenOf = (id) => allTasks().filter((t) => t.parent === id);
   function patchTask(id, patch) {
     const task = getTask(id);
+    // Задачу знову відкрили — вона виходить з архіву
+    if (task?.archived && patch.status && !isClosed(patch.status)) patch = { ...patch, archived: false };
     invalidate();
     if (sharedMode()) { SYNC.patch(id, patch, task); return; }
     const custom = store.custom.find((t) => t.id === id);
@@ -141,7 +146,25 @@
     return `<div class="sprint-card">
       <div class="sp-main"><b>${esc(s.name)}</b><span class="muted">${fmtDate(s.start)} – ${fmtDate(s.end)} · ${when}</span><p>${esc(s.goal || "")}</p></div>
       <div class="sp-prog"><span class="lp-num"><b>${pct}%</b> · ${done}/${list.length} готово</span><div class="bar"><span style="width:${pct}%;background:${STATUS_COLORS.done}"></span></div></div>
+      ${rel ? "" : closeSprintButton(s.id)}
     </div>`;
+  }
+  // Закриття спринту: усе виконане й скасоване йде в архів, незакрите лишається на дошці
+  const toArchive = (sprintId) => allTasks().filter((t) => t.sprint === sprintId && isClosed(t.status) && !t.archived);
+  function closeSprintButton(sprintId) {
+    const n = toArchive(sprintId).length;
+    return n ? `<button class="btn small" type="button" data-close-sprint="${esc(sprintId)}" title="Готові й скасовані задачі спринту підуть в архів">Закрити спринт · ${n} в архів</button>` : "";
+  }
+  function closeSprint(sprintId) {
+    const s = sprintById[sprintId];
+    const list = toArchive(sprintId);
+    if (!s || !list.length) return;
+    const open = allTasks().filter((t) => t.sprint === sprintId && !isClosed(t.status)).length;
+    const local = SYNC?.configured && !sharedMode() ? "\n\nВи не увійшли як редактор: зміни побачите лише ви." : "";
+    if (!confirm(`Закрити ${s.name}?\n\nВ архів: ${list.length} готових і скасованих задач — вони зникнуть з дошки.\nНезакритих лишиться на дошці: ${open}.${local}`)) return;
+    list.forEach((t) => patchTask(t.id, { archived: true }));
+    render();
+    toast(`${s.name} закрито: ${list.length} задач в архіві`);
   }
   const statusChip = (s) => `<span class="chip status-${esc(s)}">${esc(statusName[s] || s)}</span>`;
   const critProgress = (t) => {
@@ -168,7 +191,8 @@
       <option value="">Усі задачі</option>
       <optgroup label="Спринти">${SPRINTS.map((s) => `<option value="${s.id}">${esc(sprintLabel(s))}</option>`).join("")}</optgroup>
       <optgroup label="Релізи">${RELEASES.map((r) => `<option value="${REL}${r.id}">${esc(releaseLabel(r))}</option>`).join("")}</optgroup>
-      <option value="none">Без спринту (беклог)</option>`;
+      <option value="none">Без спринту (беклог)</option>
+      <option value="${ARCHIVE}">Архів закритих спринтів</option>`;
     $("#fSprint").value = sprintChoice();
     if ($("#fSprint").selectedIndex < 0) $("#fSprint").value = "current";
     $("#fSprint").addEventListener("change", () => { try { localStorage.setItem(SPRINT_KEY, $("#fSprint").value); } catch (e) { /* ігноруємо */ } });
@@ -196,14 +220,14 @@
   function filtered() {
     const q = $("#fSearch").value.trim().toLowerCase();
     const ph = $("#fPhase").value, ep = $("#fEpic").value, pr = $("#fPriority").value, ty = $("#fType").value;
-    const sp = sprintFilterId(), spNone = $("#fSprint")?.value === "none";
-    const hideDone = $("#fHideDone").checked;
+    const sp = sprintFilterId(), spNone = $("#fSprint")?.value === "none", archive = sp === ARCHIVE;
+    const hideDone = !archive && $("#fHideDone").checked;
     const onlyMine = $("#fMine")?.checked;
     const who = $("#fAssignee")?.value || "";
     return allTasks().filter((t) => (!who || personKey(t) === who) &&
-      (!q || `${t.id} ${t.title} ${t.desc} ${t.assignee || ""}`.toLowerCase().includes(q)) &&
+      (!q || `${t.id} ${t.oldKey} ${t.title} ${t.desc} ${t.assignee || ""}`.toLowerCase().includes(q)) &&
       (!ph || t.phase === ph) && (!ep || t.epic === ep) && (!pr || t.priority === pr) && (!ty || t.type === ty) &&
-      (spNone ? !t.sprint : inSprintFilter(t, sp)) &&
+      (archive ? isArchived(t) : !isArchived(t) && (spNone ? !t.sprint : inSprintFilter(t, sp))) &&
       (!hideDone || !isClosed(t.status)) && (!onlyMine || isMine(t)));
   }
   // Пріоритет → порядок фази (стабілізація раніше за фічі) → ID
@@ -672,10 +696,10 @@
       return `<div class="sprint-row ${st.id}">
         <div class="sr-head">
           <div class="sp-main"><b>${esc(s.name)}</b>${stateChip(st)}<span class="muted">${fmtDate(s.start)} – ${fmtDate(s.end)}</span><p>${esc(s.goal || "")}</p></div>
-          ${progress(list)}${boardBtn(s.id)}
+          ${progress(list)}${closeSprintButton(s.id)}${boardBtn(s.id)}
         </div>
         <details data-period="${s.id}" ${openPeriods.has(s.id) ? "open" : ""}><summary>Задачі · ${list.length}</summary>
-          ${list.length ? `<ul class="kid-list">${list.map((t) => `<li data-open="${esc(t.id)}">${typeIcon(t.type)}<b>${esc(t.id)}</b><span>${esc(t.title)}</span>${prChip(t.priority)}${statusChip(t.status)}${t.assignee ? avatarImg(t.assignee, 18) : ""}</li>`).join("")}</ul>` : `<p class="empty">Задач ще немає</p>`}
+          ${list.length ? `<ul class="kid-list">${list.map((t) => `<li data-open="${esc(t.id)}">${typeIcon(t.type)}<b>${esc(t.id)}</b><span>${esc(t.title)}</span>${prChip(t.priority)}${statusChip(t.status)}${isArchived(t) ? `<span class="chip">архів</span>` : ""}${t.assignee ? avatarImg(t.assignee, 18) : ""}</li>`).join("")}</ul>` : `<p class="empty">Задач ще немає</p>`}
         </details>
       </div>`;
     };
@@ -778,9 +802,9 @@
     const critState = t.crit || [];
     form.innerHTML = `
       <div class="dlg-head">
-        <div class="id">${esc(t.id)} · ${esc(epicById[t.epic]?.name || t.epic)}${ph ? " · " + (ph.id === "0" ? "" : "Фаза " + ph.id + " ") + esc(ph.name) : ""}</div>
+        <div class="id">${esc(t.id)}${t.oldKey ? ` <span class="muted" title="Старий ключ: під ним задача в комітах і гілках">(${esc(t.oldKey)})</span>` : ""} · ${esc(epicById[t.epic]?.name || t.epic)}${ph ? " · " + (ph.id === "0" ? "" : "Фаза " + ph.id + " ") + esc(ph.name) : ""}</div>
         <h3>${esc(t.title)}</h3>
-        <div class="meta">${prChip(t.priority)}${typeChip(t.type)}<span class="chip">Оцінка ${esc(t.estimate || "—")}</span>${statusChip(t.status)}${releaseOf(t.sprint) ? `<span class="chip" title="${esc(releaseLabel(releaseOf(t.sprint)))}">Реліз ${esc(releaseOf(t.sprint).id)}</span>` : ""}</div>
+        <div class="meta">${prChip(t.priority)}${typeChip(t.type)}<span class="chip">Оцінка ${esc(t.estimate || "—")}</span>${statusChip(t.status)}${isArchived(t) ? `<span class="chip">В архіві</span>` : ""}${releaseOf(t.sprint) ? `<span class="chip" title="${esc(releaseLabel(releaseOf(t.sprint)))}">Реліз ${esc(releaseOf(t.sprint).id)}</span>` : ""}</div>
       </div>
       <div class="dlg-body">
         <section><h4>Опис</h4><p>${esc(t.desc || "Без опису")}</p></section>
@@ -808,6 +832,7 @@
         ${t.status === "cancelled"
           ? `<button class="btn" type="button" id="dRestore" title="Повернути в Backlog">↺ Відновити задачу</button>`
           : `<button class="btn ghost danger" type="button" id="dCancelTask" title="Задача більше не потрібна: зникає з активних, але лишається в історії">✕ Скасувати задачу</button>`}
+        ${isArchived(t) ? `<button class="btn" type="button" id="dUnarchive" title="Знову показувати на дошці">↥ Повернути з архіву</button>` : ""}
         <div class="right"><button class="btn" type="button" data-close>Закрити</button><button class="btn primary" type="button" id="dSave">Зберегти</button></div>
       </div>`;
 
@@ -847,6 +872,10 @@
     };
     $("#dCancelTask", form)?.addEventListener("click", () => {
       if (confirm(`Скасувати ${id}? Задача зникне з активних, але її можна відновити.`)) setStatus("cancelled", `${id} скасовано`);
+    });
+    $("#dUnarchive", form)?.addEventListener("click", () => {
+      patchTask(id, { archived: false });
+      dlg.close(); render(); toast(`${id} повернуто з архіву`);
     });
     $("#dRestore", form)?.addEventListener("click", () => setStatus("backlog", `${id} відновлено в Backlog`));
     const del = $("#dDelete", form);
@@ -911,8 +940,8 @@
   }
 
   function newTask() {
-    const nums = allTasks().map((t) => +(/^AG-(\d+)$/.exec(t.id)?.[1] || 0));
-    const nextId = "AG-" + String(Math.max(0, ...nums) + 1).padStart(3, "0");
+    const nums = allTasks().map((t) => t.id).concat(Object.values(P.aliases || {})).map((id) => +(/^TA6-(\d+)$/.exec(id)?.[1] || 0));
+    const nextId = "TA6-" + (Math.max(0, ...nums) + 1);
     const opts = (arr, sel) => arr.map(([v, n]) => `<option value="${v}" ${v === sel ? "selected" : ""}>${esc(n)}</option>`).join("");
     form.innerHTML = `
       <div class="dlg-head"><div class="id">${nextId}</div><h3>Нова задача</h3></div>
@@ -928,7 +957,7 @@
           <label class="field">Батьківська задача<select id="nParent">${parentOptions("", "")}</select></label>
           <label class="field">Пріоритет<select id="nPriority">${opts([["P0", "P0"], ["P1", "P1"], ["P2", "P2"], ["P3", "P3"]], "P1")}</select></label>
           <label class="field">Оцінка<select id="nEstimate">${opts([["S", "S · 1–2 дні"], ["M", "M · 3–5 днів"], ["L", "L · 1–2 тижні"]], "M")}</select></label>
-          <label class="field">Залежить від (ID через кому)<input id="nDeps" placeholder="AG-005, AG-013"></label>
+          <label class="field">Залежить від (ID через кому)<input id="nDeps" placeholder="TA6-40, TA6-48"></label>
         </div>
       </div>
       <div class="dlg-foot"><div class="right"><button class="btn" type="button" data-close>Скасувати</button><button class="btn primary" type="button" id="nCreate">Створити</button></div></div>`;
@@ -943,7 +972,7 @@
         type: $("#nParent").value && $("#nType").value === "task" ? "subtask" : $("#nType").value,
         sprint: $("#nSprint").value, parent: $("#nParent").value,
         priority: $("#nPriority").value, estimate: $("#nEstimate").value,
-        deps: $("#nDeps").value.split(",").map((s) => s.trim().toUpperCase()).filter(Boolean),
+        deps: $("#nDeps").value.split(",").map((s) => s.trim().toUpperCase()).filter(Boolean).map((id) => SYNC?.keys.toKey(id) || id),
         status: "backlog"
       });
       dlg.close(); render(); toast(`${nextId} створено`);
@@ -966,7 +995,7 @@
       try {
         const data = JSON.parse(reader.result);
         if (!data.store || typeof data.store !== "object") throw new Error("no store");
-        store = { overrides: data.store.overrides || {}, custom: data.store.custom || [] };
+        store = SYNC ? SYNC.keys.rekeyStore(data.store) : { overrides: data.store.overrides || {}, custom: data.store.custom || [] };
         save(); render(); toast("Імпортовано");
       } catch (e) { toast("Файл не схожий на експорт менеджера задач"); }
     };
@@ -1086,6 +1115,8 @@
     window.addEventListener("hashchange", render);
     document.addEventListener("click", (e) => {
       if (e.target.closest("[data-close]")) { dlg.close(); return; }
+      const closing = e.target.closest("[data-close-sprint]");
+      if (closing) { closeSprint(closing.dataset.closeSprint); return; }
       const el = e.target.closest("[data-open]");
       if (el) openTask(el.dataset.open);
     });
@@ -1108,7 +1139,8 @@
     initSync();
 
     // Посилання виду index.html?task=AG-006 (наприклад, зі сторінки GDD) відкривають картку задачі
-    const linked = new URLSearchParams(location.search).get("task");
+    const asked = new URLSearchParams(location.search).get("task");
+    const linked = asked && (SYNC?.keys.toKey(asked) || asked);   // старі посилання з AG-… теж відкриваються
     if (linked && getTask(linked)) openTask(linked);
   }
 
