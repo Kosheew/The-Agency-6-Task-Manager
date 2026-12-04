@@ -72,10 +72,13 @@ window.AgencyPlan = (ctx) => {
     return `<option value="current">Поточний спринт${cur ? " · " + esc(cur.name) : ""}</option>
       <option value="">Усі задачі</option>
       <optgroup label="Спринти">${sprints.filter((s) => !s.closed).map((s) => `<option value="${esc(s.id)}">${esc(sprintLabel(s))}</option>`).join("")}</optgroup>
-      <optgroup label="Релізи">${releases.filter((r) => !r.closed).map((r) => `<option value="${REL}${esc(r.id)}">${esc(releaseLabel(r))}</option>`).join("")}</optgroup>
       <option value="none">Без спринту (беклог)</option>
       <option value="archive">Архів (закриті задачі)</option>`;
   }
+  const releaseFilterOptions = () => `<option value="">Усі релізи</option>` +
+    releases.filter((r) => !r.closed).map((r) => opt(r.id, releaseLabel(r), "")).join("") +
+    (releases.some((r) => r.closed) ? `<optgroup label="Закриті (разом з архівом)">${releases.filter((r) => r.closed).map((r) => opt(r.id, releaseLabel(r), "")).join("")}</optgroup>` : "") +
+    `<option value="none">Без релізу</option>`;
   // Поле «Реліз» у картці задачі: якщо спринт уже входить у реліз, реліз визначає спринт
   function bindReleaseField(sprintSelect, releaseSelect) {
     if (!sprintSelect || !releaseSelect) return;
@@ -375,7 +378,7 @@ window.AgencyPlan = (ctx) => {
   rebuild();
   return {
     REL, rebuild, handle, sprint, release, releaseIdOf, currentSprint, currentRelease, sprintLabel, releaseLabel,
-    sprintOptions, releaseOptions, filterOptions, bindReleaseField, inFilter, periodCard, renderReleases, renderHistory, fmtDate,
+    sprintOptions, releaseOptions, filterOptions, releaseFilterOptions, bindReleaseField, inFilter, periodCard, renderReleases, renderHistory, fmtDate,
     get sprints() { return sprints; },
     get releases() { return releases; },
   };

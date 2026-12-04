@@ -1018,3 +1018,17 @@ input[type=date] { color-scheme: dark; }
 .chip.audit-done { color: #8fbf6a; border-color: #8fbf6a; }
 .chip.audit-partial { color: var(--warn); border-color: var(--warn); }
 .chip.audit-none { color: var(--muted); }
+
+/* Вибір кількох виконавців і групи на дошці */
+.multi { position: relative; }
+.multi summary { list-style: none; cursor: pointer; padding: 7px 28px 7px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); position: relative; white-space: nowrap; max-width: 260px; overflow: hidden; text-overflow: ellipsis; }
+.multi summary::-webkit-details-marker { display: none; }
+.multi summary::after { content: "▾"; position: absolute; right: 10px; color: var(--muted); }
+.multi.on summary { border-color: var(--accent); color: var(--accent); }
+.multi-list { position: absolute; z-index: 30; top: calc(100% + 4px); left: 0; display: grid; gap: 2px; min-width: 230px; max-height: 50vh; overflow: auto; padding: 8px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); box-shadow: var(--shadow); }
+.multi-list label { display: flex; align-items: center; gap: 8px; padding: 5px 4px; cursor: pointer; }
+.multi-list .btn { margin-top: 6px; }
+.multi-list .btn:disabled { opacity: .5; cursor: default; }
+.lane { margin-bottom: 14px; }
+.lane > summary { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 8px 12px; margin-bottom: 8px; border: 1px solid var(--line); border-left: 4px solid var(--accent); border-radius: var(--radius); background: var(--panel); cursor: pointer; }
+.lane > summary h3 { margin: 0; font-size: 17px; text-transform: uppercase; }

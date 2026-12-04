@@ -128,16 +128,29 @@
     store.overrides[key] = { ...(store.overrides[key] || {}), ...patch };
     save();
   }
-  function fillSprintFilter() {
-    const el = $("#fSprint");
-    const cur = el.options.length ? el.value : sprintChoice();
-    el.innerHTML = PLAN.filterOptions();
+  function fillSelect(el, html, saved, fallback) {
+    const cur = el.options.length ? el.value : saved;
+    el.innerHTML = html;
     el.value = cur;
-    if (el.selectedIndex < 0) el.value = "current";
+    if (el.selectedIndex < 0) el.value = fallback;
+  }
+  const readPref = (key, fallback) => { try { return localStorage.getItem(key) ?? fallback; } catch (e) { return fallback; } };
+  const writePref = (key, value) => { try { localStorage.setItem(key, value); } catch (e) { /* ігноруємо */ } };
+  const RELEASE_KEY = "agency6-release", GROUP_KEY = "agency6-group", WHO_KEY = "agency6-who";
+  function fillSprintFilter() {
+    fillSelect($("#fSprint"), PLAN.filterOptions(), sprintChoice(), "current");
+    fillSelect($("#fRelease"), PLAN.releaseFilterOptions(), readPref(RELEASE_KEY, ""), "");
+  }
+  const releaseFilterId = () => $("#fRelease")?.value || "";
+  function setPeriod(sprintValue, releaseValue) {
+    $("#fSprint").value = sprintValue;
+    $("#fRelease").value = releaseValue;
+    writePref(SPRINT_KEY, sprintValue);
+    writePref(RELEASE_KEY, releaseValue);
   }
   function showOnBoard(value) {
-    $("#fSprint").value = value;
-    try { localStorage.setItem(SPRINT_KEY, value); } catch (e) { /* ігноруємо */ }
+    if (value.startsWith(PLAN.REL)) setPeriod("", value.slice(PLAN.REL.length));
+    else setPeriod(value, "");
     location.hash = "board";
   }
   const donePct = (list) => (list.length ? Math.round((list.filter((t) => t.status === "done").length / list.length) * 100) : 0);
@@ -162,8 +175,20 @@
     $("#fEpic").innerHTML = `<option value="">Усі епіки</option>` + P.epics.map((e) => `<option value="${e.id}">${e.id} · ${esc(e.name)}</option>`).join("");
     $("#fType").innerHTML = `<option value="">Усі типи</option>` + Object.entries(P.types).map(([k, v]) => `<option value="${k}">${esc(v)}</option>`).join("");
     fillSprintFilter();
-    $("#fSprint").addEventListener("change", () => { try { localStorage.setItem(SPRINT_KEY, $("#fSprint").value); } catch (e) { /* ігноруємо */ } });
-    fillAssigneeFilter();
+    // Реліз і спринт не мають суперечити один одному — інакше дошка виходить порожньою
+    $("#fRelease").addEventListener("input", () => {
+      const rel = releaseFilterId(), sp = PLAN.sprint(sprintFilterId());
+      const keep = !rel || $("#fSprint").value === "archive" || (sp && (sp.release || "") === rel);
+      setPeriod(keep ? $("#fSprint").value : "", rel);
+    });
+    $("#fSprint").addEventListener("input", () => {
+      const v = $("#fSprint").value, sp = PLAN.sprint(sprintFilterId());
+      const rel = releaseFilterId();
+      setPeriod(v, sp && rel && (sp.release || "") !== rel ? "" : rel);
+    });
+    $("#fGroup").value = readPref(GROUP_KEY, "");
+    $("#fGroup").addEventListener("input", () => writePref(GROUP_KEY, $("#fGroup").value));
+    initAssigneeFilter();
     $$("#filters input, #filters select").forEach((el) => el.addEventListener("input", render));
   }
   // Виконавці: учасники проєкту (для редакторів) + усі імена, що вже стоять у задачах
@@ -175,23 +200,51 @@
     allTasks().forEach((t) => { const k = personKey(t); if (k !== NOBODY && !map.has(k)) map.set(k, { key: k, name: t.assignee || "?" }); });
     return [...map.values()].sort((a, b) => (b.me ? 1 : 0) - (a.me ? 1 : 0) || a.name.localeCompare(b.name));
   }
+  let who = new Set();
+  function setWho(keys) {
+    who = new Set(keys);
+    writePref(WHO_KEY, JSON.stringify([...who]));
+  }
+  function initAssigneeFilter() {
+    const asked = new URLSearchParams(location.search).get("who");
+    try { who = new Set(asked ? asked.split(",") : JSON.parse(readPref(WHO_KEY, "[]"))); } catch (e) { who = new Set(); }
+    const box = $("#fAssignee");
+    box.addEventListener("change", (e) => {
+      if (!e.target.dataset.person) return;
+      setWho($$("input[data-person]", box).filter((c) => c.checked).map((c) => c.dataset.person));
+      render();
+    });
+    box.addEventListener("click", (e) => { if (e.target.closest("[data-who-clear]")) { setWho([]); render(); } });
+    document.addEventListener("click", (e) => { if (box.open && !box.contains(e.target) && e.target.isConnected) box.open = false; });
+    box.addEventListener("keydown", (e) => { if (e.key === "Escape") { box.open = false; $("summary", box).focus(); } });
+    fillAssigneeFilter();
+  }
   function fillAssigneeFilter() {
-    const el = $("#fAssignee");
-    if (!el) return;
-    const cur = el.value || new URLSearchParams(location.search).get("who") || "";
-    el.innerHTML = `<option value="">Усі виконавці</option><option value="${NOBODY}">Не призначено</option>` +
-      teamList().map((p) => `<option value="${esc(p.key)}">${esc(p.name)}${p.me ? " (ви)" : ""}</option>`).join("");
-    el.value = cur;
-    if (el.selectedIndex < 0) el.value = "";
+    const box = $("#fAssignee");
+    if (!box) return;
+    const people = [{ key: NOBODY, name: "Не призначено" }, ...teamList()];
+    const names = people.filter((p) => who.has(p.key)).map((p) => p.name);
+    $("summary", box).textContent = !who.size ? "Усі виконавці" : who.size <= 2 && names.length === who.size ? names.join(", ") : `Виконавців: ${who.size}`;
+    box.classList.toggle("on", who.size > 0);
+    const html = people.map((p) => `<label><input type="checkbox" data-person="${esc(p.key)}" ${who.has(p.key) ? "checked" : ""}>${p.key === NOBODY ? "" : avatarImg(p.name, 18)}<span>${esc(p.name)}${p.me ? " (ви)" : ""}</span></label>`).join("") +
+      `<button class="btn small ghost" type="button" data-who-clear ${who.size ? "" : "disabled"}>Показати всіх</button>`;
+    const list = $(".multi-list", box);
+    // Без зайвого перемальовування: інакше список «стрибає» під час вибору
+    if (list.dataset.html !== html) {
+      const top = list.scrollTop;
+      list.dataset.html = html;
+      list.innerHTML = html;
+      list.scrollTop = top;
+    }
   }
   function filtered() {
     const q = $("#fSearch").value.trim().toLowerCase();
     const ph = $("#fPhase").value, ep = $("#fEpic").value, pr = $("#fPriority").value, ty = $("#fType").value;
-    const sp = sprintFilterId(), spNone = sp === "none", archive = sp === ARCHIVE;
+    const sp = sprintFilterId(), spNone = sp === "none", archive = sp === ARCHIVE, rel = releaseFilterId();
     const hideDone = !archive && $("#fHideDone").checked;
     const onlyMine = $("#fMine")?.checked;
-    const who = $("#fAssignee")?.value || "";
-    return allTasks().filter((t) => (!who || personKey(t) === who) &&
+    return allTasks().filter((t) => (!who.size || who.has(personKey(t))) &&
+      (!rel || (rel === "none" ? !PLAN.releaseIdOf(t) : PLAN.releaseIdOf(t) === rel)) &&
       (!q || `${t.id} ${t.oldKey} ${t.title} ${t.desc} ${t.assignee || ""}`.toLowerCase().includes(q)) &&
       (!ph || t.phase === ph) && (!ep || t.epic === ep) && (!pr || t.priority === pr) && (!ty || t.type === ty) &&
       (archive ? isArchived(t) : !isArchived(t) && (spNone ? !t.sprint : PLAN.inFilter(t, sp))) &&
@@ -631,15 +684,38 @@
     groups.forEach((kids, pid) => { if (getTask(pid)) html += subgroupHtml(pid, kids); });
     return html;
   }
-  function renderBoard() {
-    const tasks = filtered();
-    $("#view-board").innerHTML = PLAN.periodCard(sprintFilterId()) + `<div class="board">${P.statuses.map((s) => {
-      const list = tasks.filter((t) => t.status === s.id).sort(byPriority);
-      return `<section class="column" data-status="${s.id}">
+  // Групи для дошки й списку: за людьми, спринтами чи релізами
+  function groupTasks(tasks) {
+    const mode = $("#fGroup")?.value || "";
+    if (!mode) return null;
+    let order;
+    if (mode === "person") order = teamList().map((p) => ({ key: p.key, label: p.name + (p.me ? " (ви)" : ""), icon: avatarImg(p.name, 24) })).concat({ key: NOBODY, label: "Не призначено", icon: "" });
+    else if (mode === "sprint") order = PLAN.sprints.map((s) => ({ key: s.id, label: PLAN.sprintLabel(s), icon: "" })).concat({ key: "", label: "Без спринту", icon: "" });
+    else order = PLAN.releases.map((r) => ({ key: r.id, label: PLAN.releaseLabel(r), icon: "" })).concat({ key: "", label: "Без релізу", icon: "" });
+    const keyOf = mode === "person" ? personKey : mode === "sprint" ? (t) => (PLAN.sprint(t.sprint) ? t.sprint : "") : (t) => (PLAN.release(PLAN.releaseIdOf(t)) ? PLAN.releaseIdOf(t) : "");
+    return order.map((g) => ({ ...g, list: tasks.filter((t) => keyOf(t) === g.key) })).filter((g) => g.list.length);
+  }
+  function groupHead(g) {
+    const active = g.list.filter((t) => t.status !== "cancelled");
+    return `${g.icon}<h3>${esc(g.label)}</h3><span class="muted">${active.length} задач · ${donePct(active)}% готово</span>`;
+  }
+  const columnsHtml = (tasks) => `<div class="board">${P.statuses.map((s) => {
+    const list = tasks.filter((t) => t.status === s.id).sort(byPriority);
+    return `<section class="column" data-status="${s.id}">
         <header><h3>${esc(s.name)}</h3><span class="count">${list.length}</span></header>
         <div class="cards">${columnHtml(list) || `<div class="empty">Порожньо</div>`}</div>
       </section>`;
-    }).join("")}</div>`;
+  }).join("")}</div>`;
+  const closedLanes = new Set(); // згорнуті групи переживають перемальовування
+  function renderBoard() {
+    const tasks = filtered(), groups = groupTasks(tasks), mode = $("#fGroup").value;
+    const sp = sprintFilterId(), rel = releaseFilterId();
+    const card = PLAN.periodCard(PLAN.sprint(sp) ? sp : rel && rel !== "none" ? PLAN.REL + rel : "");
+    $("#view-board").innerHTML = card + (!groups ? columnsHtml(tasks) : groups.map((g) => {
+      const id = mode + ":" + g.key;
+      return `<details class="lane" data-lane="${esc(id)}" ${closedLanes.has(id) ? "" : "open"}><summary>${groupHead(g)}</summary>${columnsHtml(g.list)}</details>`;
+    }).join("") || `<div class="empty">Нічого не знайдено за фільтрами</div>`);
+    $$("details[data-lane]").forEach((d) => d.addEventListener("toggle", () => { if (d.open) closedLanes.delete(d.dataset.lane); else closedLanes.add(d.dataset.lane); }));
     bindDrag();
   }
   function bindDrag() {
@@ -666,22 +742,25 @@
   }
 
   // ── Список ───────────────────────────────────────────
-  function renderList() {
-    const tasks = filtered();
-    $("#view-list").innerHTML = P.phases.map((p) => {
-      const list = tasks.filter((t) => t.phase === p.id).sort(byPriority);
-      if (!list.length) return "";
-      return `<section class="phase-group">
-        <header><span class="phase-dot" style="background:${p.color}"></span><h3>${p.id === "0" ? "" : "Фаза " + p.id + " · "}${esc(p.name)}</h3><span class="muted">${esc(p.goal)}</span></header>
-        <div class="table-wrap"><table>
+  const tableHtml = (list) => `<div class="table-wrap"><table>
           <thead><tr><th>ID</th><th>Задача</th><th>Епік</th><th>Тип</th><th>Пріор.</th><th>Оцінка</th><th>Спринт</th><th>Реліз</th><th>Статус</th><th>Виконавець</th></tr></thead>
           <tbody>${list.map((t) => `<tr data-open="${esc(t.id)}" class="${isClosed(t.status) ? "is-done" : ""} ${t.status === "cancelled" ? "is-cancelled" : ""} ${t.type === "epic" ? "is-epic" : ""}">
             <td class="idc">${esc(t.id)}</td><td class="ttl">${t.parent ? `<span class="muted mono">${esc(t.parent)} ›</span> ` : ""}${esc(t.title)}</td><td>${epicChip(t.epic)}</td><td>${typeChip(t.type)}</td>
             <td>${prChip(t.priority)}</td><td class="mono">${esc(t.estimate || "")}</td><td class="mono">${esc(t.sprint || "—")}</td><td class="mono">${esc(PLAN.releaseIdOf(t) || "—")}</td><td>${statusChip(t.status)}</td>
             <td class="muted">${esc(t.assignee || "")}</td></tr>`).join("")}</tbody>
-        </table></div>
+        </table></div>`;
+  function renderList() {
+    const tasks = filtered(), groups = groupTasks(tasks);
+    const sections = groups ? groups.map((g) => `<section class="phase-group"><header>${groupHead(g)}</header>${tableHtml(g.list.sort(byPriority))}</section>`)
+      : P.phases.map((p) => {
+        const list = tasks.filter((t) => t.phase === p.id).sort(byPriority);
+        if (!list.length) return "";
+        return `<section class="phase-group">
+        <header><span class="phase-dot" style="background:${p.color}"></span><h3>${p.id === "0" ? "" : "Фаза " + p.id + " · "}${esc(p.name)}</h3><span class="muted">${esc(p.goal)}</span></header>
+        ${tableHtml(list)}
       </section>`;
-    }).join("") || `<div class="empty">Нічого не знайдено за фільтрами</div>`;
+      });
+    $("#view-list").innerHTML = sections.join("") || `<div class="empty">Нічого не знайдено за фільтрами</div>`;
   }
 
   // ── Роадмап ──────────────────────────────────────────
@@ -912,7 +991,7 @@
           <label class="field">Епік<select id="nEpic">${opts(P.epics.map((e) => [e.id, e.id + " · " + e.name]), "DLG")}</select></label>
           <label class="field">Тип<select id="nType">${typeOptions("task")}</select></label>
           <label class="field">Спринт<select id="nSprint">${PLAN.sprintOptions(PLAN.sprint(sprintFilterId()) ? sprintFilterId() : "")}</select></label>
-          <label class="field">Реліз<select id="nRelease" data-own="${esc(sprintFilterId().startsWith(PLAN.REL) ? sprintFilterId().slice(PLAN.REL.length) : "")}"></select></label>
+          <label class="field">Реліз<select id="nRelease" data-own="${esc(PLAN.release(releaseFilterId()) ? releaseFilterId() : "")}"></select></label>
           <label class="field">Батьківська задача<select id="nParent">${parentOptions("", "")}</select></label>
           <label class="field">Пріоритет<select id="nPriority">${opts([["P0", "P0"], ["P1", "P1"], ["P2", "P2"], ["P3", "P3"]], "P1")}</select></label>
           <label class="field">Оцінка<select id="nEstimate">${opts([["S", "S · 1–2 дні"], ["M", "M · 3–5 днів"], ["L", "L · 1–2 тижні"]], "M")}</select></label>
@@ -987,7 +1066,7 @@
     };
     const busy = people.filter((p) => p.list.length).sort((a, b) => (b.me ? 1 : 0) - (a.me ? 1 : 0) ||
       b.list.filter((t) => t.status === "progress").length - a.list.filter((t) => t.status === "progress").length || b.list.length - a.list.length);
-    const idle = people.filter((p) => !p.list.length);
+    const idle = people.filter((p) => !p.list.length && (!who.size || who.has(p.key)));
     $("#view-team").innerHTML = `
       <div class="view-head"><h2>Команда</h2><p class="muted">Хто що робить: задачі кожної людини за статусом. Фільтри зверху (спринт, епік, пріоритет) теж діють. Епіки і сторі не рахуються — лише конкретна робота.</p></div>
       <div class="team-grid">
@@ -996,7 +1075,7 @@
       </div>
       ${idle.length ? `<p class="muted">Без задач у цьому фільтрі: ${idle.map((p) => esc(p.name)).join(", ")}</p>` : ""}`;
     $$("[data-who]", $("#view-team")).forEach((b) => b.addEventListener("click", () => {
-      $("#fAssignee").value = b.dataset.who;
+      setWho([b.dataset.who]);
       location.hash = "board";
     }));
   }

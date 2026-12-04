@@ -9,7 +9,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700&family=Barlow:wght@400;500;600&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
   <link rel="icon" type="image/svg+xml" href="assets/favicon.svg">
-  <link rel="stylesheet" href="assets/styles.css?v=20261204-7">
+  <link rel="stylesheet" href="assets/styles.css?v=20261204-8">
 </head>
 <body>
   <header class="topbar">
@@ -48,6 +48,14 @@
 
   <section class="filters" id="filters" hidden>
     <select id="fSprint" aria-label="Спринт" class="sprint-select"></select>
+    <select id="fRelease" aria-label="Реліз" class="sprint-select"></select>
+    <details class="multi" id="fAssignee"><summary aria-label="Виконавці">Усі виконавці</summary><div class="multi-list"></div></details>
+    <select id="fGroup" aria-label="Групування">
+      <option value="">Без групування</option>
+      <option value="person">Групувати: за людьми</option>
+      <option value="sprint">Групувати: за спринтами</option>
+      <option value="release">Групувати: за релізами</option>
+    </select>
     <input id="fSearch" type="search" placeholder="Пошук: назва, опис, ID…" aria-label="Пошук">
     <select id="fPhase" aria-label="Фаза"></select>
     <select id="fEpic" aria-label="Епік"></select>
@@ -56,7 +64,6 @@
       <option>P0</option><option>P1</option><option>P2</option><option>P3</option>
     </select>
     <select id="fType" aria-label="Тип"></select>
-    <select id="fAssignee" aria-label="Виконавець"></select>
     <label class="check"><input id="fHideDone" type="checkbox"> Сховати готові й скасовані</label>
     <label class="check" id="fMineWrap" hidden><input id="fMine" type="checkbox"> Лише мої</label>
   </section>
@@ -202,12 +209,12 @@
 
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
-  <script src="data/tasks.js?v=20261204-7"></script>
-  <script src="data/audit.js?v=20261204-7"></script>
-  <script src="data/config.js?v=20261204-7"></script>
-  <script src="assets/sync.js?v=20261204-7"></script>
-  <script src="assets/plan.js?v=20261204-7"></script>
-  <script src="assets/app.js?v=20261204-7"></script>
-  <script src="assets/board-live.js?v=20261204-7"></script>
+  <script src="data/tasks.js?v=20261204-8"></script>
+  <script src="data/audit.js?v=20261204-8"></script>
+  <script src="data/config.js?v=20261204-8"></script>
+  <script src="assets/sync.js?v=20261204-8"></script>
+  <script src="assets/plan.js?v=20261204-8"></script>
+  <script src="assets/app.js?v=20261204-8"></script>
+  <script src="assets/board-live.js?v=20261204-8"></script>
 </body>
 </html>
