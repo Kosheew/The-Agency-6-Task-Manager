@@ -972,3 +972,24 @@ tr.is-epic td.ttl { font-weight: 700; color: var(--epic); }
 .p-tasks li b { font: 600 11px var(--mono); color: var(--muted); white-space: nowrap; }
 .p-tasks li span:not(.chip):not(.ticon) { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .muted.small { font-size: 12px; margin: 0; }
+
+/* ── Спринти й релізи ─────────────────────────────── */
+.now .sprint-card { margin-bottom: 14px; }
+.relcard { display: grid; gap: 12px; margin-bottom: 16px; border-left: 4px solid var(--line); }
+.relcard.current { border-left-color: var(--accent); }
+.relcard.late { border-left-color: var(--bad); }
+.relcard.closed { border-left-color: #8fbf6a; }
+.sr-head { display: flex; flex-wrap: wrap; gap: 10px 20px; align-items: center; }
+.sr-head .sp-main { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; min-width: 0; flex: 1 1 320px; }
+.sr-head .sp-main h3 { margin: 0; }
+.sr-head .sp-main p { flex-basis: 100%; margin: 2px 0 0; color: var(--muted); font-size: 13px; }
+.sr-head .sp-prog { flex: 0 1 260px; display: grid; gap: 6px; font-size: 13px; }
+.sprint-row { display: grid; gap: 8px; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--radius); }
+.sprint-row.current { border-color: var(--accent); }
+.sprint-row summary { cursor: pointer; font-size: 13px; color: var(--muted); }
+.sprint-row .kid-list { margin-top: 8px; }
+.chip.pstate.current { color: var(--accent); border-color: var(--accent); }
+.chip.pstate.late { color: var(--bad); border-color: var(--bad); }
+.chip.pstate.closed { color: #8fbf6a; border-color: #8fbf6a; }
+.gantt-bar.is-release { background: var(--accent); }
+@media (max-width: 600px) { .sr-head .sp-prog { flex-basis: 100%; } .sprint-row .kid-list li { flex-wrap: wrap; } }

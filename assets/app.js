@@ -109,10 +109,31 @@
     const v = $("#fSprint")?.value ?? sprintChoice();
     return v === "current" ? (currentSprint()?.id || "") : v;
   }
+  // ── Релізи ───────────────────────────────────────────
+  // Реліз — набір спринтів: дати й задачі виводяться з них, окремого поля в задачі немає
+  const RELEASES = (P.releases || []).map((r) => {
+    const list = r.sprints.map((id) => sprintById[id]).filter(Boolean);
+    return { ...r, start: list[0]?.start || "", end: list[list.length - 1]?.end || "" };
+  });
+  const REL = "rel:"; // значення фільтра спринтів, що означає цілий реліз
+  const releaseById = Object.fromEntries(RELEASES.map((r) => [r.id, r]));
+  const releaseOf = (sprintId) => RELEASES.find((r) => r.sprints.includes(sprintId)) || null;
+  const currentRelease = () => releaseOf(currentSprint()?.id);
+  const releaseLabel = (r) => `${r.id} · ${r.name} · ${fmtDate(r.end)}${r === currentRelease() ? " · поточний" : ""}`;
+  const inSprintFilter = (t, v) => !v || (v.startsWith(REL) ? !!releaseById[v.slice(REL.length)]?.sprints.includes(t.sprint) : t.sprint === v);
+  // Стан періоду (спринту чи релізу) за датами та задачами
+  function periodState(period, list) {
+    const open = list.filter((t) => t.status !== "done").length;
+    if (today() < period.start) return { id: "planned", name: "Заплановано" };
+    if (today() <= period.end) return { id: "current", name: "Триває" };
+    return open ? { id: "late", name: `Прострочено · незакритих ${open}` } : { id: "closed", name: "Завершено" };
+  }
+  const donePct = (list) => (list.length ? Math.round((list.filter((t) => t.status === "done").length / list.length) * 100) : 0);
   function sprintCard(id) {
-    const s = sprintById[id];
+    const rel = id.startsWith(REL) ? releaseById[id.slice(REL.length)] : null;
+    const s = rel ? { ...rel, name: `Реліз ${rel.id} · ${rel.name}` } : sprintById[id];
     if (!s) return "";
-    const list = activeTasks().filter((t) => t.sprint === id);
+    const list = activeTasks().filter((t) => inSprintFilter(t, id));
     const done = list.filter((t) => t.status === "done").length;
     const pct = list.length ? Math.round((done / list.length) * 100) : 0;
     const days = Math.ceil((new Date(s.end + "T23:59:59") - new Date()) / 864e5);
@@ -145,7 +166,8 @@
     const cur = currentSprint();
     $("#fSprint").innerHTML = `<option value="current">Поточний спринт${cur ? " · " + esc(cur.name) : ""}</option>
       <option value="">Усі задачі</option>
-      ${SPRINTS.map((s) => `<option value="${s.id}">${esc(sprintLabel(s))}</option>`).join("")}
+      <optgroup label="Спринти">${SPRINTS.map((s) => `<option value="${s.id}">${esc(sprintLabel(s))}</option>`).join("")}</optgroup>
+      <optgroup label="Релізи">${RELEASES.map((r) => `<option value="${REL}${r.id}">${esc(releaseLabel(r))}</option>`).join("")}</optgroup>
       <option value="none">Без спринту (беклог)</option>`;
     $("#fSprint").value = sprintChoice();
     if ($("#fSprint").selectedIndex < 0) $("#fSprint").value = "current";
@@ -181,7 +203,7 @@
     return allTasks().filter((t) => (!who || personKey(t) === who) &&
       (!q || `${t.id} ${t.title} ${t.desc} ${t.assignee || ""}`.toLowerCase().includes(q)) &&
       (!ph || t.phase === ph) && (!ep || t.epic === ep) && (!pr || t.priority === pr) && (!ty || t.type === ty) &&
-      (spNone ? !t.sprint : !sp || t.sprint === sp) &&
+      (spNone ? !t.sprint : inSprintFilter(t, sp)) &&
       (!hideDone || !isClosed(t.status)) && (!onlyMine || isMine(t)));
   }
   // Пріоритет → порядок фази (стабілізація раніше за фічі) → ID
@@ -236,6 +258,7 @@
         <div class="kpi warn"><div class="v" data-count="${p0}">${p0}</div><div class="l">Відкритих P0</div></div>
         <div class="kpi bad"><div class="v" data-count="${gapsHigh}">${gapsHigh}</div><div class="l">Критичних прогалин</div></div>
       </div>
+      <div class="now">${[currentRelease() ? REL + currentRelease().id : "", currentSprint()?.id || ""].filter(Boolean).map(sprintCard).join("")}</div>
       <div class="cols">
         <div class="card"><h3>Прогрес за фазами</h3><div class="bars">${phaseRows}</div><div class="legend">${legend}</div></div>
         <div class="card"><h3>Можна брати зараз</h3>
@@ -636,6 +659,53 @@
     }).join("") || `<div class="empty">Нічого не знайдено за фільтрами</div>`;
   }
 
+  // ── Спринти й релізи ─────────────────────────────────
+  const openPeriods = new Set(); // розгорнуті списки задач переживають перемальовування
+  function renderReleases() {
+    const tasks = activeTasks();
+    const progress = (list) => `<div class="sp-prog"><span class="lp-num"><b>${donePct(list)}%</b> · ${list.filter((t) => t.status === "done").length}/${list.length} готово</span><div class="bar"><span style="width:${donePct(list)}%;background:${STATUS_COLORS.done}"></span></div></div>`;
+    const stateChip = (st) => `<span class="chip pstate ${st.id}">${esc(st.name)}</span>`;
+    const boardBtn = (value) => `<button class="btn ghost small" type="button" data-sprint="${esc(value)}">На дошці →</button>`;
+    const sprintRow = (s) => {
+      const list = tasks.filter((t) => t.sprint === s.id).sort(byPriority);
+      const st = periodState(s, list);
+      return `<div class="sprint-row ${st.id}">
+        <div class="sr-head">
+          <div class="sp-main"><b>${esc(s.name)}</b>${stateChip(st)}<span class="muted">${fmtDate(s.start)} – ${fmtDate(s.end)}</span><p>${esc(s.goal || "")}</p></div>
+          ${progress(list)}${boardBtn(s.id)}
+        </div>
+        <details data-period="${s.id}" ${openPeriods.has(s.id) ? "open" : ""}><summary>Задачі · ${list.length}</summary>
+          ${list.length ? `<ul class="kid-list">${list.map((t) => `<li data-open="${esc(t.id)}">${typeIcon(t.type)}<b>${esc(t.id)}</b><span>${esc(t.title)}</span>${prChip(t.priority)}${statusChip(t.status)}${t.assignee ? avatarImg(t.assignee, 18) : ""}</li>`).join("")}</ul>` : `<p class="empty">Задач ще немає</p>`}
+        </details>
+      </div>`;
+    };
+    const cards = RELEASES.map((r) => {
+      const list = tasks.filter((t) => r.sprints.includes(t.sprint));
+      const st = periodState(r, list);
+      const p0 = list.filter((t) => t.priority === "P0" && t.status !== "done").length;
+      return `<section class="card relcard ${st.id}">
+        <header class="sr-head">
+          <div class="sp-main"><h3>${esc(r.id)} · ${esc(r.name)}</h3>${stateChip(st)}<span class="muted">реліз ${fmtDate(r.end)} ${r.end.slice(0, 4)} · відкритих P0: ${p0}</span><p>${esc(r.goal || "")}</p></div>
+          ${progress(list)}${boardBtn(REL + r.id)}
+        </header>
+        ${r.sprints.map((id) => sprintById[id]).filter(Boolean).map(sprintRow).join("")}
+      </section>`;
+    }).join("");
+    // Фаза 0 — зроблене до появи спринтів, його не плануємо
+    const loose = tasks.filter((t) => !t.sprint && t.phase !== "0");
+    $("#view-releases").innerHTML = `
+      <div class="view-head"><h2>Спринти й релізи</h2><p class="muted">Спринт триває 2 тижні, реліз збирає один або кілька спринтів. Щоб перенести задачу, відкрийте її й змініть поле «Спринт».</p></div>
+      ${cards}
+      ${loose.length ? `<section class="card relcard"><header class="sr-head"><div class="sp-main"><h3>Без спринту</h3><span class="muted">${loose.length} задач чекають планування</span></div>${boardBtn("none")}</header></section>` : ""}`;
+    const root = $("#view-releases");
+    $$("details[data-period]", root).forEach((d) => d.addEventListener("toggle", () => { if (d.open) openPeriods.add(d.dataset.period); else openPeriods.delete(d.dataset.period); }));
+    $$("[data-sprint]", root).forEach((b) => b.addEventListener("click", () => {
+      $("#fSprint").value = b.dataset.sprint;
+      try { localStorage.setItem(SPRINT_KEY, b.dataset.sprint); } catch (e) { /* ігноруємо */ }
+      location.hash = "board";
+    }));
+  }
+
   // ── Роадмап ──────────────────────────────────────────
   function renderRoadmap() {
     const tasks = activeTasks();
@@ -657,9 +727,22 @@
       return `<div class="phase-card" style="--c:${p.color}"><h4>${p.id} · ${esc(p.name)}</h4><p class="muted" style="margin:0;font-size:13px">${esc(p.goal)}</p>
         <ul>${list.map((t) => `<li data-open="${esc(t.id)}">${t.status === "done" ? "✓ " : ""}<span class="mono">${esc(t.id)}</span> ${esc(t.title)}</li>`).join("")}</ul></div>`;
     }).join("");
+    const t0 = Date.parse(SPRINTS[0]?.start);
+    const weekAt = (d) => (Date.parse(d) - t0) / 6048e5; // тижнів від початку першого спринту
+    const releaseRows = RELEASES.map((r) => {
+      const list = tasks.filter((t) => r.sprints.includes(t.sprint));
+      const left = (weekAt(r.start) / weeks) * 100, width = ((Math.round(weekAt(r.end) - weekAt(r.start))) / weeks) * 100;
+      return `<div class="gantt-row">
+        <div class="gantt-label"><h4>${esc(r.id)} · ${esc(r.name)}</h4><p>реліз ${fmtDate(r.end)} · ${list.filter((t) => t.status === "done").length}/${list.length} готово</p></div>
+        <div class="gantt-track"><div class="gantt-bar is-release" style="left:${left}%;width:${width}%"><span class="prog" style="width:${donePct(list)}%"></span><b>${donePct(list)}%</b></div></div>
+      </div>`;
+    }).join("");
     $("#view-roadmap").innerHTML = `
-      <div class="view-head"><h2>Роадмап</h2><p class="muted">Орієнтовно ${weeks} тижнів для однієї людини. Спершу стабілізація, далі фази B і C частково паралельно; вертикальний зріз — фаза E.</p></div>
-      <div class="card"><div class="gantt" style="--weeks:${weeks}">
+      <div class="view-head"><h2>Роадмап</h2><p class="muted">${weeks} тижнів, ${SPRINTS.length} спринтів, ${RELEASES.length} релізів. Спершу стабілізація й фундамент, вертикальний зріз — в останньому релізі.</p></div>
+      <div class="card"><h3>Релізи</h3><div class="gantt" style="--weeks:${weeks}">
+        <div class="gantt-scale"><div></div><div class="gantt-weeks">${scale}</div></div>${releaseRows}
+      </div></div>
+      <div class="card" style="margin-top:16px"><h3>Фази</h3><div class="gantt" style="--weeks:${weeks}">
         <div class="gantt-scale"><div></div><div class="gantt-weeks">${scale}</div></div>${rows}
       </div></div>
       <div class="phase-cards">${cards}</div>`;
@@ -697,7 +780,7 @@
       <div class="dlg-head">
         <div class="id">${esc(t.id)} · ${esc(epicById[t.epic]?.name || t.epic)}${ph ? " · " + (ph.id === "0" ? "" : "Фаза " + ph.id + " ") + esc(ph.name) : ""}</div>
         <h3>${esc(t.title)}</h3>
-        <div class="meta">${prChip(t.priority)}${typeChip(t.type)}<span class="chip">Оцінка ${esc(t.estimate || "—")}</span>${statusChip(t.status)}</div>
+        <div class="meta">${prChip(t.priority)}${typeChip(t.type)}<span class="chip">Оцінка ${esc(t.estimate || "—")}</span>${statusChip(t.status)}${releaseOf(t.sprint) ? `<span class="chip" title="${esc(releaseLabel(releaseOf(t.sprint)))}">Реліз ${esc(releaseOf(t.sprint).id)}</span>` : ""}</div>
       </div>
       <div class="dlg-body">
         <section><h4>Опис</h4><p>${esc(t.desc || "Без опису")}</p></section>
@@ -803,7 +886,7 @@
 
   const typeOptions = (sel) => Object.entries(P.types).map(([k, v]) => `<option value="${k}" ${k === sel ? "selected" : ""}>${TYPE_ICON[k] || ""} ${esc(v)}</option>`).join("");
   const sprintOptions = (sel) => `<option value="">— без спринту —</option>` +
-    SPRINTS.map((s) => `<option value="${s.id}" ${s.id === sel ? "selected" : ""}>${esc(sprintLabel(s))}</option>`).join("");
+    SPRINTS.map((s) => `<option value="${s.id}" ${s.id === sel ? "selected" : ""}>${esc(sprintLabel(s))}${releaseOf(s.id) ? " · " + esc(releaseOf(s.id).id) : ""}</option>`).join("");
   // Батьком може бути епік, сторі або задача; не можна обрати себе чи власного нащадка
   function parentOptions(sel, selfId) {
     const banned = new Set([selfId]);
@@ -929,7 +1012,7 @@
     }));
   }
 
-  const VIEWS = { overview: renderOverview, board: renderBoard, list: renderList, team: renderTeam, roadmap: renderRoadmap, gaps: renderGaps, visual: () => {} };
+  const VIEWS = { overview: renderOverview, board: renderBoard, list: renderList, team: renderTeam, releases: renderReleases, roadmap: renderRoadmap, gaps: renderGaps, visual: () => {} };
   function currentView() {
     const v = location.hash.slice(1);
     return VIEWS[v] ? v : "overview";
@@ -940,7 +1023,7 @@
   let lastMovedId = null;
 
   // Послідовна поява елементів: кожному задається індекс для затримки в CSS
-  const STAGGER = ".kpi, .card, .column, .tcard, .phase-group, tbody tr, .gantt-row, .phase-card, .gap, .mock, .bar-row, .next-list li";
+  const STAGGER = ".kpi, .card, .column, .tcard, .phase-group, tbody tr, .gantt-row, .relcard, .phase-card, .gap, .mock, .bar-row, .next-list li";
   function stagger(root) {
     $$(STAGGER, root).forEach((el, i) => el.style.setProperty("--i", Math.min(i, 24)));
   }
